@@ -1,0 +1,135 @@
+@startuml PayLink_Use_Case_Diagram
+
+left to right direction
+skinparam packageStyle rectangle
+skinparam shadowing false
+skinparam roundcorner 12
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+
+title PayLink System - Use Case Diagram
+
+actor Customer
+actor Agent
+actor Administrator as Admin
+actor "Support Employee" as Support
+actor "Finance / Reconciliation" as Finance
+actor "External Biller" as Biller
+actor "Notification Providers\n(SMS / Email / Push)" as NotifProv
+actor "Scheduler" as Scheduler
+
+rectangle "PayLink System" {
+
+    package "Accounts & Wallet" {
+        usecase "Register Account" as UC_Register
+        usecase "Approve Upgrade to Verified" as UC_Verify
+        usecase "View Balance\n(available / held)" as UC_Balance
+        usecase "View Transaction History" as UC_WalletHistory
+        usecase "Top Up Wallet\n(simulated card)" as UC_TopUp
+        usecase "Record Agent Cash Top-Up" as UC_AgentTopUp
+    }
+
+    package "Billers & Payments" {
+        usecase "View Billers and\nRequired Fields" as UC_ViewBillers
+        usecase "Inquire About Bill\n(amount, fee, total)" as UC_Inquire
+        usecase "Pay Bill" as UC_PayBill
+        usecase "Pay Bill for Customer" as UC_AgentPay
+        usecase "Check Idempotency" as UC_Idem
+        usecase "Run Fraud Checks\n(limits, velocity, blocked)" as UC_Fraud
+        usecase "Calculate Service Fee" as UC_Fee
+        usecase "Hold Funds" as UC_Hold
+        usecase "Send Payment to Biller" as UC_Send
+        usecase "Handle Biller Callback" as UC_Callback
+        usecase "Re-query Unknown Payment\n(1, 5, 15 min)" as UC_Requery
+        usecase "Release Hold and Refund\nFailed Payment" as UC_FailRefund
+        usecase "Credit Agent Commission" as UC_Commission
+        usecase "View Payment Status" as UC_Status
+    }
+
+    package "Support & Refunds" {
+        usecase "Search Payment by Reference" as UC_Search
+        usecase "View Payment History" as UC_History
+        usecase "Block / Unblock Account" as UC_Block
+        usecase "Request Refund of\nCompleted Payment" as UC_Refund
+        usecase "Review and Approve /\nReject Refund" as UC_Review
+    }
+
+    package "Administration" {
+        usecase "Add / Edit / Disable\nBillers and Services" as UC_Catalog
+        usecase "Edit Fees, Limits\nand Promotions" as UC_Config
+        usecase "View Daily Totals" as UC_Reports
+    }
+
+    package "Reconciliation" {
+        usecase "Import Settlement File" as UC_Import
+        usecase "Compare with PayLink Records" as UC_Compare
+        usecase "Produce Difference Report" as UC_Report
+    }
+
+    package "Notifications and Audit" {
+        usecase "Notify Customer\n(SMS, push, email)" as UC_Notify
+        usecase "Retry Failed Notification\n(3 times)" as UC_NotifRetry
+        usecase "Write Audit Record" as UC_Audit
+    }
+}
+
+Customer --> UC_Register
+Customer --> UC_Balance
+Customer --> UC_WalletHistory
+Customer --> UC_TopUp
+Customer --> UC_ViewBillers
+Customer --> UC_Inquire
+Customer --> UC_PayBill
+Customer --> UC_Status
+Customer --> UC_Refund
+
+Agent --> UC_AgentPay
+Agent --> UC_AgentTopUp
+
+Admin --> UC_Verify
+Admin --> UC_Catalog
+Admin --> UC_Config
+Admin --> UC_Reports
+
+Support --> UC_Search
+Support --> UC_History
+Support --> UC_Block
+Support --> UC_Review
+
+Finance --> UC_Import
+Finance --> UC_Report
+
+Biller --> UC_Inquire
+Biller --> UC_Send
+Biller --> UC_Callback
+
+Scheduler --> UC_Requery
+Scheduler --> UC_NotifRetry
+Scheduler --> UC_Import
+
+UC_Notify --> NotifProv
+
+UC_PayBill ..> UC_Idem : <<include>>
+UC_PayBill ..> UC_Fraud : <<include>>
+UC_PayBill ..> UC_Fee : <<include>>
+UC_PayBill ..> UC_Hold : <<include>>
+UC_PayBill ..> UC_Send : <<include>>
+UC_PayBill ..> UC_Notify : <<include>>
+UC_AgentPay ..> UC_PayBill : <<include>>
+UC_AgentPay ..> UC_AgentTopUp : <<include>>
+UC_Commission ..> UC_AgentPay : <<extend>>
+UC_FailRefund ..> UC_PayBill : <<extend>>
+UC_Requery ..> UC_PayBill : <<extend>>
+UC_Callback ..> UC_PayBill : <<extend>>
+UC_Review ..> UC_History : <<include>>
+UC_Import ..> UC_Compare : <<include>>
+UC_Compare ..> UC_Report : <<include>>
+UC_Notify ..> UC_NotifRetry : <<extend>>
+UC_Hold ..> UC_Audit : <<include>>
+UC_FailRefund ..> UC_Audit : <<include>>
+UC_Review ..> UC_Audit : <<include>>
+UC_Catalog ..> UC_Audit : <<include>>
+UC_Config ..> UC_Audit : <<include>>
+UC_Block ..> UC_Audit : <<include>>
+
+@enduml

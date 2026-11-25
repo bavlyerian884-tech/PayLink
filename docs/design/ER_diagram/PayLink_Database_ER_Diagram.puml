@@ -1,0 +1,339 @@
+@startuml PayLink_Database_ER_Diagram
+title PayLink System - Database ER Diagram
+left to right direction
+hide circle
+skinparam linetype ortho
+skinparam shadowing false
+skinparam roundcorner 8
+skinparam defaultFontName Arial
+skinparam defaultFontSize 10
+skinparam entity {
+  BackgroundColor White
+  BorderColor #334155
+  FontColor #0F172A
+}
+
+entity "users" as users {
+  * user_id : UUID <<PK>>
+  --
+  full_name : VARCHAR
+  phone : VARCHAR <<UQ>>
+  email : VARCHAR <<UQ>>
+  password_hash : VARCHAR
+  role : VARCHAR
+  verification_level : VARCHAR
+  account_status : VARCHAR
+  blocked_until : TIMESTAMP
+  block_reason : VARCHAR
+  created_at : TIMESTAMP
+}
+
+entity "wallets" as wallets {
+  * wallet_id : UUID <<PK>>
+  --
+  user_id : UUID <<FK, UQ>>
+  currency : CHAR(3)
+  status : VARCHAR
+  created_at : TIMESTAMP
+}
+
+entity "agents" as agents {
+  * agent_id : UUID <<PK>>
+  --
+  user_id : UUID <<FK, UQ>>
+  agent_code : VARCHAR <<UQ>>
+  status : VARCHAR
+}
+
+entity "billers" as billers {
+  * biller_id : UUID <<PK>>
+  --
+  name : VARCHAR
+  code : VARCHAR <<UQ>>
+  integration_type : VARCHAR
+  status : VARCHAR
+  created_at : TIMESTAMP
+}
+
+entity "services" as services {
+  * service_id : UUID <<PK>>
+  --
+  biller_id : UUID <<FK>>
+  name : VARCHAR
+  service_code : VARCHAR
+  category : VARCHAR
+  min_amount : DECIMAL(12,2)
+  max_amount : DECIMAL(12,2)
+  status : VARCHAR
+}
+
+entity "fee_policies" as fees {
+  * fee_policy_id : UUID <<PK>>
+  --
+  service_id : UUID <<FK>>
+  fee_type : VARCHAR
+  rate : DECIMAL(8,4)
+  fixed_amount : DECIMAL(12,2)
+  minimum_fee : DECIMAL(12,2)
+  maximum_fee : DECIMAL(12,2)
+  tier_threshold : DECIMAL(12,2)
+  fee_above_threshold : DECIMAL(12,2)
+  effective_from : TIMESTAMP
+  effective_to : TIMESTAMP
+}
+
+entity "promotions" as promotions {
+  * promotion_id : UUID <<PK>>
+  --
+  name : VARCHAR
+  biller_id : UUID <<FK>>
+  start_at : TIMESTAMP
+  end_at : TIMESTAMP
+  is_active : BOOLEAN
+}
+
+entity "bill_inquiries" as inquiries {
+  * inquiry_id : UUID <<PK>>
+  --
+  user_id : UUID <<FK>>
+  service_id : UUID <<FK>>
+  customer_reference : VARCHAR
+  bill_amount : DECIMAL(12,2)
+  fee_amount : DECIMAL(12,2)
+  total_amount : DECIMAL(12,2)
+  status : VARCHAR
+  expires_at : TIMESTAMP
+  created_at : TIMESTAMP
+}
+
+entity "payments" as payments {
+  * payment_id : UUID <<PK>>
+  --
+  user_id : UUID <<FK>>
+  wallet_id : UUID <<FK>>
+  service_id : UUID <<FK>>
+  inquiry_id : UUID <<FK, NULL>>
+  agent_id : UUID <<FK, NULL>>
+  amount : DECIMAL(12,2)
+  fee_amount : DECIMAL(12,2)
+  total_amount : DECIMAL(12,2)
+  status : VARCHAR
+  customer_reference : VARCHAR
+  biller_reference : VARCHAR
+  failure_reason : VARCHAR
+  version : INT
+  created_at : TIMESTAMP
+  updated_at : TIMESTAMP
+}
+
+entity "payment_attempts" as attempts {
+  * attempt_id : UUID <<PK>>
+  --
+  payment_id : UUID <<FK>>
+  attempt_number : INT
+  request_payload : TEXT
+  response_payload : TEXT
+  response_code : VARCHAR
+  started_at : TIMESTAMP
+  finished_at : TIMESTAMP
+}
+
+entity "idempotency_records" as idempotency {
+  * idempotency_id : UUID <<PK>>
+  --
+  user_id : UUID <<FK>>
+  payment_id : UUID <<FK, NULL>>
+  operation : VARCHAR
+  idempotency_key : VARCHAR
+  request_hash : VARCHAR
+  response_snapshot : TEXT
+  expires_at : TIMESTAMP
+  --
+  (user_id, operation, idempotency_key) : <<UQ>>
+}
+
+entity "ledger_entries" as ledger {
+  * ledger_entry_id : UUID <<PK>>
+  --
+  wallet_id : UUID <<FK>>
+  payment_id : UUID <<FK, NULL>>
+  entry_type : VARCHAR
+  bucket : VARCHAR
+  amount : DECIMAL(12,2)
+  reference : VARCHAR
+  description : VARCHAR
+  created_at : TIMESTAMP
+}
+
+entity "payment_events" as pevents {
+  * event_id : UUID <<PK>>
+  --
+  payment_id : UUID <<FK>>
+  from_status : VARCHAR
+  to_status : VARCHAR
+  reason : VARCHAR
+  created_at : TIMESTAMP
+}
+
+entity "biller_callbacks" as callbacks {
+  * callback_id : UUID <<PK>>
+  --
+  biller_id : UUID <<FK>>
+  payment_id : UUID <<FK, NULL>>
+  biller_reference : VARCHAR
+  payload : TEXT
+  is_duplicate : BOOLEAN
+  received_at : TIMESTAMP
+}
+
+entity "system_config" as config {
+  * config_key : VARCHAR <<PK>>
+  --
+  config_value : VARCHAR
+  updated_by : UUID <<FK, NULL>>
+  updated_at : TIMESTAMP
+}
+
+entity "agent_commissions" as commissions {
+  * commission_id : UUID <<PK>>
+  --
+  agent_id : UUID <<FK>>
+  payment_id : UUID <<FK>>
+  wallet_id : UUID <<FK>>
+  fee_amount : DECIMAL(12,2)
+  commission_rate : DECIMAL(8,4)
+  commission_amount : DECIMAL(12,2)
+  credited_at : TIMESTAMP
+}
+
+entity "refund_requests" as refunds {
+  * refund_request_id : UUID <<PK>>
+  --
+  payment_id : UUID <<FK>>
+  customer_id : UUID <<FK>>
+  reviewer_id : UUID <<FK, NULL>>
+  amount : DECIMAL(12,2)
+  reason : VARCHAR
+  review_note : VARCHAR
+  status : VARCHAR
+  requested_at : TIMESTAMP
+  reviewed_at : TIMESTAMP
+}
+
+entity "notifications" as notifications {
+  * notification_id : UUID <<PK>>
+  --
+  user_id : UUID <<FK>>
+  payment_id : UUID <<FK, NULL>>
+  channel : VARCHAR
+  message : TEXT
+  status : VARCHAR
+  retry_count : INT
+  created_at : TIMESTAMP
+  sent_at : TIMESTAMP
+}
+
+entity "notification_attempts" as notification_attempts {
+  * notification_attempt_id : UUID <<PK>>
+  --
+  notification_id : UUID <<FK>>
+  attempt_number : INT
+  attempted_at : TIMESTAMP
+  result : VARCHAR
+  error_message : TEXT
+}
+
+entity "audit_logs" as audit {
+  * audit_id : UUID <<PK>>
+  --
+  actor_user_id : UUID <<FK, NULL>>
+  action : VARCHAR
+  entity_type : VARCHAR
+  entity_id : UUID
+  reason : VARCHAR
+  details : TEXT
+  created_at : TIMESTAMP
+}
+
+entity "reconciliation_runs" as recon_runs {
+  * run_id : UUID <<PK>>
+  --
+  biller_id : UUID <<FK>>
+  file_name : VARCHAR
+  started_at : TIMESTAMP
+  completed_at : TIMESTAMP
+  status : VARCHAR
+}
+
+entity "reconciliation_items" as recon_items {
+  * item_id : UUID <<PK>>
+  --
+  run_id : UUID <<FK>>
+  biller_reference : VARCHAR
+  paylink_reference : VARCHAR
+  amount : DECIMAL(12,2)
+  biller_status : VARCHAR
+  paylink_status : VARCHAR
+  difference_type : VARCHAR
+  review_status : VARCHAR
+}
+
+users ||--|| wallets : owns
+users ||--o| agents : agent profile
+billers ||--o{ services : provides
+services ||--o{ fees : fee rules
+billers ||--o{ promotions : promotion target
+users ||--o{ inquiries : creates
+services ||--o{ inquiries : queried for
+inquiries ||--o| payments : may result in
+users ||--o{ payments : makes
+wallets ||--o{ payments : funds
+agents ||--o{ payments : assists
+payments ||--o{ attempts : has attempts
+payments ||--o{ pevents : state history
+services ||--o{ payments : paid service
+billers ||--o{ callbacks : sends
+payments |o--o{ callbacks : relates to
+users |o--o{ config : updated by
+users ||--o{ idempotency : owns
+payments ||--o{ idempotency : original result
+wallets ||--o{ ledger : records
+payments ||--o{ ledger : generates
+agents ||--o{ commissions : earns
+payments ||--o| commissions : may generate
+wallets ||--o{ commissions : credited into
+payments ||--o{ refunds : may have
+users ||--o{ refunds : customer
+users ||--o{ refunds : reviewer
+users ||--o{ notifications : receives
+payments ||--o{ notifications : triggers
+notifications ||--o{ notification_attempts : delivery history
+users ||--o{ audit : performs
+billers ||--o{ recon_runs : reconciled by
+recon_runs ||--o{ recon_items : contains
+
+note right of wallets
+No balance column. Available and held balances
+are SUM(amount) of ledger_entries grouped by bucket.
+PayLink fee income is credited to a system
+wallet (a user with role SYSTEM).
+All monetary values use DECIMAL(12,2).
+end note
+note bottom of payments
+Payment statuses align with the State Diagram:
+INITIATED, FUNDS_HELD, SENT_TO_BILLER,
+UNKNOWN, COMPLETED, FAILED, REJECTED,
+REFUNDED. Unknown keeps funds held.
+version = optimistic lock for concurrent payments.
+end note
+note bottom of idempotency
+Unique account + operation + key.
+Keep original response for 24 hours
+(configurable). Different request hash = conflict.
+end note
+note bottom of refunds
+Completed-payment refund is support-approved.
+Failed-payment hold release is a ledger event
+in the payment lifecycle, not this request table.
+end note
+@enduml

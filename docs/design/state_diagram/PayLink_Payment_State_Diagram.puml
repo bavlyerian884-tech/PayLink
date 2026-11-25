@@ -1,0 +1,68 @@
+@startuml PayLink_Payment_State_Diagram
+
+title PayLink System - Payment State Diagram (brief section 2.5)
+
+hide empty description
+skinparam shadowing false
+skinparam roundcorner 12
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+
+[*] --> Initiated : Customer submits payment
+
+state Initiated
+state FundsHeld
+state SentToBiller
+state Unknown
+state Completed
+state Failed
+state Rejected
+state Refunded
+
+Initiated --> FundsHeld : Fraud checks pass and\nwallet has enough funds
+Initiated --> Rejected : Fraud check fails or\nfunds are insufficient
+
+FundsHeld --> SentToBiller : Request sent to biller
+
+SentToBiller --> Completed : Biller confirms
+SentToBiller --> Failed : Biller refuses
+SentToBiller --> Unknown : No answer within timeout\n(10 s for live billers)
+
+Unknown --> Completed : Biller later confirms\n(callback, retry or settlement file)
+Unknown --> Failed : Biller later refuses, or\nreconciliation finds no payment
+
+Failed --> Refunded : Hold released to the wallet
+
+Completed --> [*]
+Rejected --> [*]
+Refunded --> [*]
+
+note right of Initiated
+Idempotency, single-payment limits
+and fraud checks are evaluated here.
+end note
+
+note right of FundsHeld
+Total (amount + fee) moved from available
+to held balance. Not spent yet.
+end note
+
+note right of Unknown
+Funds stay HELD. Never refunded automatically.
+Re-queried after 1, 5 and 15 minutes,
+then waits for reconciliation.
+end note
+
+note right of Failed
+Not final: the hold is released
+and the payment becomes Refunded.
+end note
+
+note bottom of Completed
+Final states: Completed, Rejected, Refunded.
+Agent commission is credited on Completed.
+A refund of a Completed payment (FR-27) is a
+separate request flow; the payment stays Completed.
+end note
+
+@enduml

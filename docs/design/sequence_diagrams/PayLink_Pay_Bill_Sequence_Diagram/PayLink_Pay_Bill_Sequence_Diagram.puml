@@ -1,0 +1,104 @@
+@startuml PayLink_Pay_Bill_Sequence_Diagram
+
+autonumber
+hide footbox
+skinparam shadowing false
+skinparam roundcorner 12
+skinparam defaultFontName Arial
+skinparam defaultFontSize 11
+skinparam responseMessageBelowArrow true
+
+title PayLink System - Pay a Bill (brief section 2.2)
+
+actor Customer
+participant "Payment API" as API
+participant "Payment Service" as PS
+database "Database" as DB
+participant "Fraud Chain" as Fraud
+participant "Wallet / Ledger" as Wallet
+participant "Biller Adapter" as Adapter
+participant "External Biller" as Biller
+participant "Event Bus" as Bus
+
+Customer -> API : POST /payments\n(inquiryId, Idempotency-Key)
+API -> PS : pay(request)
+
+PS -> DB : INSERT idempotency key (unique account+operation+key)
+alt Key already exists
+    DB --> PS : existing record
+    alt Same request hash
+        PS --> API : original payment result
+        API --> Customer : original result (no new charge)
+    else Different request hash
+        PS --> API : 409 Conflict
+        API --> Customer : error
+    end
+else New key
+    PS -> DB : load inquiry; check not expired
+    PS -> DB : create Payment [Initiated]\nusing the fee fixed at inquiry time
+    PS -> PS : check min 5 / max 10,000 EGP
+
+    PS -> Fraud : evaluate(account, amount)
+    note right of Fraud
+      Chain: blocked account ->
+      velocity (>5 in 60 s) ->
+      daily limit (basic 5,000 / verified 30,000)
+    end note
+    Fraud --> PS : pass / reject(reason)
+
+    PS -> Wallet : holdFunds(total) [row lock on wallet]
+    Wallet --> PS : ok / insufficient funds
+
+    alt Fraud rejected or insufficient funds
+        PS -> DB : Payment -> Rejected (reason)
+        PS -> Bus : publish PaymentRejected
+        PS --> API : Rejected + clear reason
+        API --> Customer : rejection reason
+    else Funds held
+        Wallet -> DB : ledger PAYMENT_HOLD (available -> held)
+        PS -> DB : Payment -> FundsHeld
+        PS -> DB : Payment -> SentToBiller
+        PS -> Adapter : send(payment, unique reference)
+        Adapter -> Biller : submit payment (timeout 10 s)
+
+        alt Biller confirms
+            Biller --> Adapter : paid
+            Adapter --> PS : success
+            PS -> Wallet : capture hold
+            Wallet -> DB : ledger PAYMENT_CAPTURE and FEE_INCOME
+            opt Agent-assisted payment
+                PS -> Wallet : credit 40% of fee to agent wallet
+                Wallet -> DB : ledger COMMISSION
+            end
+            PS -> DB : Payment -> Completed
+            PS -> Bus : publish PaymentCompleted
+            PS --> API : Completed
+            API --> Customer : success + reference
+        else Biller refuses
+            Biller --> Adapter : refused (reason)
+            Adapter --> PS : failure
+            PS -> DB : Payment -> Failed
+            PS -> Wallet : release hold
+            Wallet -> DB : ledger HOLD_RELEASE (held -> available)
+            PS -> DB : Payment -> Refunded
+            PS -> Bus : publish PaymentFailed(reason)
+            PS --> API : Failed + clear reason
+            API --> Customer : failure reason
+        else No answer within 10 s
+            Adapter --> PS : timeout
+            PS -> DB : Payment -> Unknown
+            note over PS, Wallet
+              Funds stay HELD. No refund, no capture.
+              Retry re-query after 1, 5 and 15 minutes,
+              then wait for the settlement file.
+            end note
+            PS -> Bus : publish PaymentUnknown
+            PS --> API : "being processed"
+            API --> Customer : pending message
+        end
+    end
+end
+
+Bus -> Bus : Notifications module sends SMS and push\n(3 retries, then undelivered)
+
+@enduml

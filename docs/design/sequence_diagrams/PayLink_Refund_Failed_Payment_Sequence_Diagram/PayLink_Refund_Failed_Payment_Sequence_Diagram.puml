@@ -1,0 +1,61 @@
+@startuml PayLink_Refund_Failed_Payment_Sequence_Diagram
+
+autonumber
+hide footbox
+skinparam shadowing false
+skinparam roundcorner 12
+skinparam defaultFontName Arial
+skinparam defaultFontSize 11
+
+title PayLink System - Refund a Failed Payment (Failed -> Refunded)
+
+participant "Trigger\n(Biller reply, callback,\nretry job or reconciliation)" as Trigger
+participant "Payment Service" as PS
+participant "Payment State Machine" as SM
+participant "Wallet / Ledger" as Wallet
+database "Database" as DB
+participant "Audit Log" as Audit
+participant "Event Bus" as Bus
+participant "Notifications" as Notif
+actor Customer
+
+Trigger -> PS : outcome(paymentRef, REFUSED / NOT_FOUND)
+PS -> DB : load Payment (row lock)
+DB --> PS : Payment
+
+alt Payment is Completed, Rejected or Refunded (final)
+    PS --> Trigger : ignore and log (no state change)
+else Payment is SentToBiller or Unknown
+    PS -> SM : apply(Failed)
+    SM --> PS : allowed
+    PS -> DB : Payment -> Failed (reason)
+
+    note over PS, Wallet
+      A payment in Unknown is released only after the biller
+      confirms refusal, or reconciliation finds no payment.
+      A timeout alone never causes a refund.
+    end note
+
+    PS -> Wallet : releaseHold(paymentId, total)
+    Wallet -> DB : check HOLD for this payment exists and not yet released
+    alt Hold already released (duplicate event)
+        Wallet --> PS : already released
+        PS --> Trigger : ignore and log
+    else Hold active
+        Wallet -> DB : ledger HOLD_RELEASE (held -> available), same transaction
+        Wallet --> PS : released
+        PS -> SM : apply(Refunded)
+        SM --> PS : allowed
+        PS -> DB : Payment -> Refunded
+        PS -> Audit : record(who=system, when, why=biller refused, paymentId, amount)
+        PS -> Bus : publish PaymentFailed(paymentRef, reason)
+        Bus -> Notif : handle PaymentFailed
+        Notif -> Customer : SMS + push with clear reason
+        note right of Notif
+          If the SMS provider is down: retry 3 times,
+          then mark undelivered. The payment stays Refunded.
+        end note
+    end
+end
+
+@enduml
