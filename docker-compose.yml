@@ -1,38 +1,198 @@
-services:
-  app:
-    build: .
-    container_name: paylink-app
-    ports:
-      - "8000:8000"
-    depends_on:
-      db:
-        condition: service_healthy
-    environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-paylink_user}:${POSTGRES_PASSWORD:-paylink_password}@db:5432/${POSTGRES_DB:-paylink_db}
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    restart: unless-stopped
+name: paylink
 
+# One image for every PayLink container (API, worker, migrations, mock billers).
+x-paylink-build: &paylink-build
+  context: .
+  dockerfile: Dockerfile
+
+x-app-environment: &app-environment
+  POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+  POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env}
+  POSTGRES_HOST: db
+  POSTGRES_PORT: "5432"
+  PAYLINK_JWT_SECRET: ${PAYLINK_JWT_SECRET:?Set PAYLINK_JWT_SECRET in .env}
+  ELECTROCO_V2_HMAC_SECRET: ${ELECTROCO_V2_HMAC_SECRET:?Set ELECTROCO_V2_HMAC_SECRET in .env}
+  TOPUPNET_CALLBACK_SECRET: ${TOPUPNET_CALLBACK_SECRET:?Set TOPUPNET_CALLBACK_SECRET in .env}
+  PAYLINK_SEED_DEMO_USERS: ${PAYLINK_SEED_DEMO_USERS:-false}
+  PAYLINK_DEMO_PASSWORD: ${PAYLINK_DEMO_PASSWORD:-}
+  PAYLINK_WORKERS: ${PAYLINK_WORKERS:-2}
+  PAYLINK_LIMIT_CONCURRENCY: ${PAYLINK_LIMIT_CONCURRENCY:-40}
+  PAYLINK_BILLER_MODE: http
+  ELECTROCO_BASE_URL: http://mock-electroco:9000
+  AQUACO_BASE_URL: http://mock-aquaco:9000
+  TOPUPNET_BASE_URL: http://mock-topupnet:9000
+  PAYLINK_SETTLEMENT_DIR: /app/settlements
+  PAYLINK_RECONCILIATION_REPORT_DIR: /app/reports
+  PAYLINK_RECONCILIATION_UTC_HOUR: ${PAYLINK_RECONCILIATION_UTC_HOUR:-1}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
+services:
   db:
-    image: postgres:16
-    container_name: paylink-db
+    image: postgres:16.6-bookworm
+    command: ["postgres", "-c", "max_connections=200"]
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-paylink_user}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-paylink_password}
-      POSTGRES_DB: ${POSTGRES_DB:-paylink_db}
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env}
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${POSTGRES_EXPOSE_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 12
+      start_period: 10s
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+
+  migrate:
+    build: *paylink-build
+    image: paylink:${PAYLINK_TAG:-local}
+    command: ["sh", "-c", "alembic upgrade head && python -m app.seed"]
+    environment: *app-environment
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  # Mock billers: one container each, following the brief's contract. Admin endpoints
+  # (/_admin/*) let a demo make a biller slow or refuse; they are published on 127.0.0.1 only.
+  mock-electroco:
+    build: *paylink-build
+    image: paylink:${PAYLINK_TAG:-local}
+    command: ["uvicorn", "app.billers.mock_service:create_app_from_env", "--factory", "--host", "0.0.0.0", "--port", "9000"]
+    environment:
+      MOCK_BILLER: electroco
+      ELECTROCO_V2_HMAC_SECRET: ${ELECTROCO_V2_HMAC_SECRET:?Set ELECTROCO_V2_HMAC_SECRET in .env}
+    ports:
+      - "127.0.0.1:${MOCK_ELECTROCO_PORT:-9001}:9000"
+    healthcheck: &mock-health
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  mock-aquaco:
+    build: *paylink-build
+    image: paylink:${PAYLINK_TAG:-local}
+    command: ["uvicorn", "app.billers.mock_service:create_app_from_env", "--factory", "--host", "0.0.0.0", "--port", "9000"]
+    environment:
+      MOCK_BILLER: aquaco
+    ports:
+      - "127.0.0.1:${MOCK_AQUACO_PORT:-9002}:9000"
+    healthcheck: *mock-health
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  mock-topupnet:
+    build: *paylink-build
+    image: paylink:${PAYLINK_TAG:-local}
+    command: ["uvicorn", "app.billers.mock_service:create_app_from_env", "--factory", "--host", "0.0.0.0", "--port", "9000"]
+    environment:
+      MOCK_BILLER: topupnet
+      TOPUPNET_CALLBACK_SECRET: ${TOPUPNET_CALLBACK_SECRET:?Set TOPUPNET_CALLBACK_SECRET in .env}
+      PAYLINK_CALLBACK_URL: http://app:8000/api/v1/callbacks/topupnet
+      TOPUPNET_AUTO_CALLBACK_SECONDS: ${TOPUPNET_AUTO_CALLBACK_SECONDS:-5}
+    ports:
+      - "127.0.0.1:${MOCK_TOPUPNET_PORT:-9003}:9000"
+    healthcheck: *mock-health
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  app:
+    build: *paylink-build
+    image: paylink:${PAYLINK_TAG:-local}
+    # --limit-concurrency sheds load with HTTP 503 instead of collapsing under overload; it must
+    # stay <= PAYLINK_DB_POOL_SIZE + PAYLINK_DB_MAX_OVERFLOW (40 by default) per worker process.
+    command: ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers $${PAYLINK_WORKERS:-2} --limit-concurrency $${PAYLINK_LIMIT_CONCURRENCY:-40}"]
+    environment: *app-environment
+    ports:
+      - "${PAYLINK_API_HOST:-127.0.0.1}:${PAYLINK_API_PORT:-8000}:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      mock-electroco:
+        condition: service_healthy
+      mock-aquaco:
+        condition: service_healthy
+      mock-topupnet:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  worker:
+    build: *paylink-build
+    image: paylink:${PAYLINK_TAG:-local}
+    command: ["python", "-m", "app.workers.runner"]
+    environment:
+      <<: *app-environment
+      PAYLINK_DB_POOL_SIZE: "5"
+      PAYLINK_DB_MAX_OVERFLOW: "5"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      mock-electroco:
+        condition: service_healthy
+      mock-aquaco:
+        condition: service_healthy
+      mock-topupnet:
+        condition: service_healthy
+    volumes:
+      - ./settlements:/app/settlements:ro
+      - reconciliation_reports:/app/reports
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
 
 volumes:
   postgres_data:
+    name: paylink_postgres_data
+  reconciliation_reports:
+    name: paylink_reconciliation_reports

@@ -1,0 +1,369 @@
+@startuml PayLink_Domain_Class_Diagram
+left to right direction
+skinparam packageStyle rectangle
+skinparam shadowing false
+skinparam roundcorner 12
+skinparam classAttributeIconSize 0
+skinparam defaultFontName Arial
+skinparam defaultFontSize 11
+title PayLink System - Domain Class Diagram
+
+enum AccountStatus {
+  ACTIVE
+  BLOCKED
+}
+enum Role {
+  CUSTOMER
+  AGENT
+  SUPPORT
+  ADMIN
+  SYSTEM
+}
+enum BalanceBucket {
+  AVAILABLE
+  HELD
+}
+enum VerificationLevel {
+  BASIC
+  VERIFIED
+}
+enum PaymentStatus {
+  INITIATED
+  FUNDS_HELD
+  SENT_TO_BILLER
+  UNKNOWN
+  COMPLETED
+  FAILED
+  REJECTED
+  REFUNDED
+}
+enum BillerStatus {
+  ACTIVE
+  DISABLED
+}
+enum RefundStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  COMPLETED
+}
+enum LedgerEntryType {
+  TOP_UP
+  PAYMENT_HOLD
+  PAYMENT_CAPTURE
+  HOLD_RELEASE
+  COMPLETED_PAYMENT_REFUND
+  COMMISSION
+  FEE_INCOME
+}
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+  UNDELIVERED
+}
+enum NotificationChannel {
+  SMS
+  EMAIL
+  PUSH
+}
+
+package "Accounts & Wallet" {
+  class Account {
+    - accountId: UUID
+    - fullName: String
+    - phoneNumber: String
+    - email: String
+    - passwordHash: String
+    - role: Role
+    - verificationLevel: VerificationLevel
+    - status: AccountStatus
+    - blockedUntil: DateTime
+    - blockReason: String
+    - createdAt: DateTime
+    + register(): void
+    + upgradeToVerified(): void
+    + block(): void
+    + unblock(): void
+  }
+  class Wallet {
+    - walletId: UUID
+    - currency: String
+    - status: String
+    + getAvailableBalance(): Decimal
+    + getHeldBalance(): Decimal
+    + holdFunds(amount: Decimal): void
+    + captureFunds(amount: Decimal): void
+    + releaseFunds(amount: Decimal): void
+    + topUp(amount: Decimal): void
+    + creditRefund(amount: Decimal): void
+  }
+  class LedgerEntry {
+    - entryId: UUID
+    - type: LedgerEntryType
+    - bucket: BalanceBucket
+    - amount: Decimal
+    - reference: String
+    - description: String
+    - createdAt: DateTime
+  }
+}
+
+package "Biller Catalog & Inquiry" {
+  class Biller {
+    - billerId: UUID
+    - name: String
+    - code: String
+    - integrationType: String
+    - status: BillerStatus
+    + enable(): void
+    + disable(): void
+  }
+  class Service {
+    - serviceId: UUID
+    - name: String
+    - category: String
+    - serviceCode: String
+    - minAmount: Decimal
+    - maxAmount: Decimal
+    - status: BillerStatus
+    + validateAmount(amount: Decimal): Boolean
+  }
+  class BillInquiry {
+    - inquiryId: UUID
+    - customerReference: String
+    - billAmount: Decimal
+    - serviceFee: Decimal
+    - totalAmount: Decimal
+    - expiresAt: DateTime
+    - createdAt: DateTime
+    + isExpired(): Boolean
+    + calculateTotal(): Decimal
+  }
+}
+
+package "Payment Processing" {
+  class Payment {
+    - paymentId: UUID
+    - amount: Decimal
+    - serviceFee: Decimal
+    - totalAmount: Decimal
+    - status: PaymentStatus
+    - customerReference: String
+    - billerReference: String
+    - failureReason: String
+    - version: Integer
+    - createdAt: DateTime
+    - updatedAt: DateTime
+    + initiate(): void
+    + holdFunds(): void
+    + markSentToBiller(): void
+    + markUnknown(): void
+    + complete(): void
+    + fail(reason: String): void
+    + reject(reason: String): void
+    + releaseFailedHold(): void
+  }
+  class PaymentAttempt {
+    - attemptId: UUID
+    - attemptNumber: Integer
+    - requestPayload: Text
+    - responsePayload: Text
+    - responseCode: String
+    - startedAt: DateTime
+    - finishedAt: DateTime
+    + recordResponse(): void
+  }
+  class PaymentEvent {
+    - eventId: UUID
+    - fromStatus: PaymentStatus
+    - toStatus: PaymentStatus
+    - reason: String
+    - createdAt: DateTime
+  }
+  class BillerCallback {
+    - callbackId: UUID
+    - billerReference: String
+    - payload: Text
+    - isDuplicate: Boolean
+    - receivedAt: DateTime
+  }
+  class IdempotencyRecord {
+    - id: UUID
+    - key: String
+    - requestHash: String
+    - responseSnapshot: Text
+    - expiresAt: DateTime
+    + matchesRequest(hash: String): Boolean
+  }
+  class RefundRequest {
+    - refundRequestId: UUID
+    - amount: Decimal
+    - reason: String
+    - reviewNote: String
+    - status: RefundStatus
+    - requestedAt: DateTime
+    - reviewedAt: DateTime
+    + submit(): void
+    + approve(): void
+    + reject(): void
+  }
+}
+
+package "Fees & Agents" {
+  class FeePolicy {
+    - feePolicyId: UUID
+    - feeType: String
+    - rate: Decimal
+    - fixedAmount: Decimal
+    - minimumFee: Decimal
+    - maximumFee: Decimal
+    - tierThreshold: Decimal
+    - feeAboveThreshold: Decimal
+    - effectiveFrom: DateTime
+    - effectiveTo: DateTime
+    + calculateFee(amount: Decimal): Decimal
+  }
+  class Promotion {
+    - promotionId: UUID
+    - name: String
+    - startAt: DateTime
+    - endAt: DateTime
+    - isActive: Boolean
+    + isValid(date: DateTime): Boolean
+  }
+  class SystemConfig {
+    - configKey: String
+    - configValue: String
+    - updatedBy: UUID
+    - updatedAt: DateTime
+  }
+  class AgentProfile {
+    - agentId: UUID
+    - agentCode: String
+    - status: String
+  }
+  class AgentCommission {
+    - commissionId: UUID
+    - amount: Decimal
+    - rate: Decimal
+    - creditedAt: DateTime
+    + calculate(): Decimal
+    + credit(): void
+  }
+}
+
+package "Notifications, Audit & Reconciliation" {
+  class Notification {
+    - notificationId: UUID
+    - channel: NotificationChannel
+    - message: Text
+    - status: NotificationStatus
+    - retryCount: Integer
+    - createdAt: DateTime
+    - sentAt: DateTime
+    + send(): void
+    + retry(): void
+    + markUndelivered(): void
+  }
+  class NotificationAttempt {
+    - attemptId: UUID
+    - attemptedAt: DateTime
+    - result: String
+    - errorMessage: String
+  }
+  class AuditLog {
+    - auditId: UUID
+    - actorId: UUID
+    - action: String
+    - entityType: String
+    - entityId: UUID
+    - reason: String
+    - createdAt: DateTime
+    + record(): void
+  }
+  class ReconciliationRun {
+    - runId: UUID
+    - billerId: UUID
+    - fileName: String
+    - startedAt: DateTime
+    - completedAt: DateTime
+    - status: String
+    + execute(): void
+  }
+  class ReconciliationItem {
+    - itemId: UUID
+    - billerReference: String
+    - paylinkReference: String
+    - amount: Decimal
+    - billerStatus: String
+    - paylinkStatus: String
+    - differenceType: String
+    - reviewStatus: String
+  }
+}
+
+Account "1" *-- "1" Wallet : owns
+Wallet "1" *-- "0..*" LedgerEntry : ledger movements
+Account "1" -- "0..*" BillInquiry : creates
+Service "1" -- "0..*" BillInquiry : queried for
+Biller "1" o-- "1..*" Service : provides
+Account "1" -- "0..*" Payment : makes
+Payment "1" --> "1" BillInquiry : based on
+Payment "1" *-- "1..*" PaymentAttempt : attempts
+Payment "1" *-- "1..*" PaymentEvent : state history
+Payment "0..*" --> "1" Service : pays for
+Biller "1" -- "0..*" BillerCallback : sends
+BillerCallback "0..*" --> "0..1" Payment : relates to
+Payment "1" -- "0..*" LedgerEntry : generates
+Account "1" -- "0..*" IdempotencyRecord : owns
+IdempotencyRecord "0..1" --> "0..1" Payment : original result
+Payment "1" -- "0..*" RefundRequest : may have
+Account "1" -- "0..*" RefundRequest : requests
+RefundRequest "0..*" --> "0..1" Account : reviewed by
+Service "1" -- "0..*" FeePolicy : uses
+Promotion "0..*" --> "1" Biller : applies to one biller
+Account "1" -- "0..1" AgentProfile : agent role
+AgentProfile "1" -- "0..*" Payment : assists
+AgentCommission "0..*" --> "1" Payment : earned from
+AgentCommission "0..*" --> "1" Wallet : credited to
+Account "1" -- "0..*" Notification : receives
+Payment "0..1" -- "0..*" Notification : triggers
+Notification "1" *-- "0..*" NotificationAttempt : delivery attempts
+Account "0..1" -- "0..*" AuditLog : actor
+ReconciliationRun "1" *-- "0..*" ReconciliationItem : contains
+Biller "1" -- "0..*" ReconciliationRun : settlement source
+
+note right of SystemConfig
+Fees, limits, velocity, timeouts and retry
+values live here (FR-24), not in code.
+end note
+note right of Wallet
+Balances are derived from ledger movements.
+Available and held amounts are reported
+separately. Use Decimal, never float.
+end note
+note bottom of Payment
+Rejected = validation/business-rule rejection
+before funds are held.
+Failed = confirmed processing/biller failure.
+A held amount is released and the payment
+then reaches Refunded.
+Unknown keeps funds held.
+end note
+note bottom of IdempotencyRecord
+Unique scope: account + pay operation + key.
+Same key and same request returns original
+result; same key with different body conflicts.
+Retention: 24 hours, configurable.
+end note
+note bottom of AgentCommission
+Commission = 40% of service fee actually
+charged, credited only after completion.
+end note
+note bottom of ReconciliationRun
+Settlement mismatches are flagged for
+investigation; they do not silently alter
+payment outcomes or release Unknown holds.
+end note
+@enduml

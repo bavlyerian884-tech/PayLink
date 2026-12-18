@@ -6,11 +6,23 @@ on:
     tags: ["phase-1", "final"]
   pull_request:
     branches: ["**"]
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "deploy = rebuild and test this ref; rollback = restore the previous release on the local runner"
+        type: choice
+        options: [deploy, rollback]
+        default: deploy
+
+concurrency:
+  group: paylink-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
+  # 1. Every push / pull request: build, lint, test, coverage, images, compose smoke test.
   build-and-test:
+    if: github.event_name != 'workflow_dispatch' || inputs.action == 'deploy'
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -25,27 +37,83 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install ruff
+          pip install ruff==0.17.8
 
       - name: Lint
         run: ruff check .
 
-      - name: Run tests
-        run: pytest
+      - name: Run tests with coverage
+        run: pytest --cov=app --cov-report=term-missing --cov-report=xml --cov-fail-under=70
 
-      - name: Build Docker image
-        run: docker build -t paylink:latest .
-
-      - name: Smoke test - docker compose up
+      - name: "Domain-logic coverage (at least 70 percent)"
         run: |
-          docker compose up -d --build
-          for i in $(seq 1 30); do
-            if curl -fs http://localhost:8000/health; then exit 0; fi
+          coverage report --include="app/domain/*" --fail-under=70 | tee domain-coverage.txt
+          {
+            echo "### Coverage"
+            echo '```'
+            cat domain-coverage.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: |
+            coverage.xml
+            domain-coverage.txt
+
+      - name: Build images
+        run: |
+          cp .env.example .env
+          docker compose build
+          docker image ls paylink
+
+      - name: Start the full stack (database, migrations, API, worker, three mock billers)
+        run: |
+          echo "TOPUPNET_AUTO_CALLBACK_SECONDS=2" >> .env
+          docker compose up -d
+          for i in $(seq 1 45); do
+            if curl -fs http://127.0.0.1:8000/health; then exit 0; fi
             sleep 2
           done
-          docker compose logs
+          docker compose ps
+          docker compose logs --tail=100
           exit 1
+
+      - name: End-to-end smoke test through the mock biller containers
+        run: python scripts/e2e_smoke.py http://127.0.0.1:8000
+
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs --tail=200
 
       - name: Tear down
         if: always()
         run: docker compose down -v
+
+  # 2. Only on main: deploy the stack on the team's machine (self-hosted runner), health-check
+  #    it and roll back automatically if it is not healthy. Runner setup: docs/deployment.md.
+  deploy-local:
+    needs: build-and-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, paylink-local]
+    environment: local
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Deploy, health check, smoke test (automatic rollback on failure)
+        run: bash scripts/deploy.sh
+
+  # 3. Manual rollback: Actions -> PayLink CI -> Run workflow -> action = rollback.
+  rollback-local:
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'rollback'
+    runs-on: [self-hosted, paylink-local]
+    environment: local
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Restore the previous release
+        run: bash scripts/rollback.sh

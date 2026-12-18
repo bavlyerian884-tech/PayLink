@@ -363,3 +363,8 @@ The minimum Phase 1 requirement is at least 25 user stories. This pack includes 
 ---
 
 **Source basis:** PayLink Year Work Project — Student Brief, especially sections 2–4 (pages 1–12). This document organizes the supplied requirements into a requirements pack; implementation details not specified in the brief are explicitly marked as decisions or items requiring confirmation.
+
+
+### Events & Background Workers implementation decision (2026-12-17)
+
+The event-driven evolution is implemented with a database transactional outbox and separately runnable polling workers, documented in [ADR-004](adr/ADR-004-event-driven-workers.md). This provides a durable equivalent service split using the existing PostgreSQL dependency and avoids introducing a new broker during the Events & Background Workers stage. The worker process is started with `python -m app.workers.runner`. Adding the worker as a Docker Compose runnable component remains part of the later deployment stage and was intentionally not included here.
