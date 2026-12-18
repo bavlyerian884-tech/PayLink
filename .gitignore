@@ -10,3 +10,6 @@ venv/
 .idea/
 .vscode/
 .DS_Store
+
+# Generated load-test credentials
+loadtests/tokens.json

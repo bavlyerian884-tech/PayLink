@@ -1,3 +1,17 @@
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+
+# VCS / editor state
+.git/
+.github/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Python artifacts
 __pycache__/
 *.py[cod]
 .pytest_cache/
@@ -7,14 +21,12 @@ htmlcov/
 .venv/
 venv/
 env/
-.env
-.env.*
-!.env.example
-.git/
-.github/
-.idea/
-.vscode/
-.DS_Store
-Thumbs.db
-docs/
+
+# Local runtime data
+settlements/
+reports/
+*.log
+
+# Tests and documentation are not needed in the production image
 tests/
+docs/

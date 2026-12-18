@@ -1,2 +1,15 @@
 line-length = 100
 extend-exclude = ["docs"]
+
+[lint]
+# Compact API handler statements keep related validation/action branches together.
+extend-ignore = [
+    "E701",
+    "E702",
+    # FastAPI idiom: Depends(...) / Query(...) in parameter defaults.
+    "B008",
+]
+
+[lint.per-file-ignores]
+# Tests unpack fixtures/tuples where not every value is used.
+"tests/**" = ["RUF059"]
