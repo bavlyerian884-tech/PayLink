@@ -6,23 +6,16 @@ on:
     tags: ["phase-1", "final"]
   pull_request:
     branches: ["**"]
-  workflow_dispatch:
-    inputs:
-      action:
-        description: "deploy = rebuild and test this ref; rollback = restore the previous release on the local runner"
-        type: choice
-        options: [deploy, rollback]
-        default: deploy
 
 concurrency:
   group: paylink-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  # 1. Every push / pull request: build, lint, test, coverage, images, compose smoke test.
+  # Build, lint, test, coverage, Docker images, and E2E smoke test.
   build-and-test:
-    if: github.event_name != 'workflow_dispatch' || inputs.action == 'deploy'
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -45,7 +38,7 @@ jobs:
       - name: Run tests with coverage
         run: pytest --cov=app --cov-report=term-missing --cov-report=xml --cov-fail-under=70
 
-      - name: "Domain-logic coverage (at least 70 percent)"
+      - name: Domain-logic coverage (at least 70 percent)
         run: |
           coverage report --include="app/domain/*" --fail-under=70 | tee domain-coverage.txt
           {
@@ -91,29 +84,3 @@ jobs:
       - name: Tear down
         if: always()
         run: docker compose down -v
-
-  # 2. Only on main: deploy the stack on the team's machine (self-hosted runner), health-check
-  #    it and roll back automatically if it is not healthy. Runner setup: docs/deployment.md.
-  deploy-local:
-    needs: build-and-test
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, paylink-local]
-    environment: local
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Deploy, health check, smoke test (automatic rollback on failure)
-        run: bash scripts/deploy.sh
-
-  # 3. Manual rollback: Actions -> PayLink CI -> Run workflow -> action = rollback.
-  rollback-local:
-    if: github.event_name == 'workflow_dispatch' && inputs.action == 'rollback'
-    runs-on: [self-hosted, paylink-local]
-    environment: local
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Restore the previous release
-        run: bash scripts/rollback.sh
